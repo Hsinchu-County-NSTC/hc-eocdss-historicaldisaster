@@ -32,6 +32,7 @@
 
         /* 中間地圖 */
         #map { flex: 1; z-index: 1; position: relative; }
+        .leaflet-pane_point-pane canvas:not(.leaflet-interactive) { cursor: grab; }   /* 空白處顯示手掌；移到災點上會變成手指 */
 
         /* 右側詳細資訊 */
         #right-sidebar { width: 320px; background: white; border-left: 1px solid #d1e4e2; overflow-y: auto; }
@@ -137,7 +138,7 @@
 
         window.onload = function () {
             // 1. 地圖與底圖（國土測繪中心電子地圖／正射影像）
-            map = L.map('map', { zoomControl: true, maxZoom: 19, minZoom: 8, preferCanvas: true });  // preferCanvas：大量點位時較流暢
+            map = L.map('map', { zoomControl: true, maxZoom: 19, minZoom: 8 });
             var emap = L.tileLayer('https://wmts.nlsc.gov.tw/wmts/EMAP/default/GoogleMapsCompatible/{z}/{y}/{x}',
                 { maxZoom: 19, attribution: '&copy; 內政部國土測繪中心' }).addTo(map);
             var photo = L.tileLayer('https://wmts.nlsc.gov.tw/wmts/PHOTO2/default/GoogleMapsCompatible/{z}/{y}/{x}',
@@ -180,10 +181,13 @@
             toggleLabels();
 
             // 4. 災點
+            // 災點用畫布（canvas）繪製：大量點位時縮放、拖曳較流暢；邊界線維持一般繪製，避免擋住災點的點擊
+            var pointRenderer = L.canvas({ pane: 'pane_point', tolerance: 3 });
             pointLayer = L.geoJson(null, {
                 pane: 'pane_point',
                 pointToLayer: function (f, latlng) {
                     return L.circleMarker(latlng, {
+                        renderer: pointRenderer,
                         radius: 6.5, color: 'white', weight: 1.5, fillOpacity: 1,
                         fillColor: CATEGORY_COLORS[f.properties['災害類別']] || '#999'
                     });
