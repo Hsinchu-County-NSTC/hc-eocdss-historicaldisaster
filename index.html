@@ -1,0 +1,405 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="initial-scale=1,width=device-width">
+    <title>新竹縣歷史災害儀表板</title>
+    <link rel="stylesheet" href="css/leaflet.css">
+    <style>
+        /* ========== 版面配置（配色沿用新竹災情網其他頁的綠色系） ========== */
+        html, body { height: 100%; margin: 0; font-family: "Microsoft JhengHei", "Helvetica Neue", Arial, sans-serif; display: flex; flex-direction: column; overflow: hidden; }
+
+        /* 上方標題與篩選列 */
+        #header { height: 60px; background: #004d40; color: white; display: flex; align-items: center; padding: 0 20px; z-index: 1000; justify-content: space-between; }
+        #header .title { font-size: 1.2em; font-weight: bold; letter-spacing: 1px; line-height: 1.3; }
+        #header .credit { font-size: 11px; font-weight: normal; letter-spacing: 0; color: #b2dfdb; }
+        #filter-bar { display: flex; gap: 12px; align-items: center; }
+        #filter-bar select { padding: 5px 10px; border-radius: 4px; border: none; font-size: 0.9em; }
+
+        #main-container { display: flex; flex: 1; overflow: hidden; }
+
+        /* 左側清單 */
+        #left-sidebar { width: 300px; background: #f0f7f6; border-right: 1px solid #d1e4e2; display: flex; flex-direction: column; }
+        .sidebar-header { background: #00695c; color: white; padding: 10px; font-weight: bold; }
+        #event-list { flex: 1; overflow-y: auto; }
+        .event-item { padding: 12px; border-bottom: 1px solid #d1e4e2; cursor: pointer; transition: 0.2s; background: white; }
+        .event-item:hover, .event-item.active { background: #e0f2f1; }
+        .event-type { font-weight: bold; margin-bottom: 4px; display: flex; align-items: center; gap: 6px; }
+        .event-type .dot { width: 10px; height: 10px; border-radius: 50%; flex: none; border: 1px solid #666; }
+        .event-item small { color: #555; }
+        #total-panel { height: 60px; background: white; border-top: 2px solid #004d40; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+        #count-num { font-size: 1.5em; color: #00796b; font-weight: bold; }
+
+        /* 中間地圖 */
+        #map { flex: 1; z-index: 1; position: relative; }
+
+        /* 右側詳細資訊 */
+        #right-sidebar { width: 320px; background: white; border-left: 1px solid #d1e4e2; overflow-y: auto; }
+        .detail-header { background: #00695c; color: white; padding: 10px; font-weight: bold; }
+        #detail-content { padding: 15px; font-size: 0.9em; line-height: 1.6; }
+        #detail-content table { width: 100%; border-collapse: collapse; }
+        #detail-content td { padding: 9px; border-bottom: 1px solid #eee; vertical-align: top; }
+        #detail-content td.k { color: #666; width: 90px; background: #f7fbfa; font-size: 0.9em; }
+        #detail-content td.v { font-weight: bold; color: #333; }
+
+        /* 圖例 */
+        .map-legend { background: white; padding: 10px 12px; border-radius: 5px; box-shadow: 0 0 10px rgba(0,0,0,0.2); line-height: 1.5; font-size: 13px; }
+        .legend-item { display: flex; align-items: center; margin-bottom: 2px; }
+        .legend-color { width: 12px; height: 12px; border-radius: 50%; margin-right: 8px; border: 1px solid #666; flex: none; }
+
+        /* 村里名稱標籤 */
+        .town-label { background: none; border: none; box-shadow: none; color: #263238; font-size: 14px; font-weight: bold; white-space: nowrap;
+                      text-shadow: 1px 1px 0 #fff, -1px -1px 0 #fff, 1px -1px 0 #fff, -1px 1px 0 #fff, 0 0 4px #fff; pointer-events: none; }
+        /* 搜尋框 */
+        .search-box { background: white; padding: 6px; border-radius: 5px; box-shadow: 0 1px 6px rgba(0,0,0,0.3); width: 270px; font-size: 13px; }
+        .search-box .row { display: flex; gap: 4px; }
+        .search-box input { flex: 1; padding: 5px 7px; border: 1px solid #b0bec5; border-radius: 4px; font-size: 13px; min-width: 0; }
+        .search-box button { padding: 5px 10px; border: none; border-radius: 4px; background: #00796b; color: white; cursor: pointer; font-size: 13px; }
+        .search-box button:disabled { background: #90a4ae; }
+        .search-box .hint { color: #78909c; font-size: 11px; margin-top: 4px; }
+        .search-results div { padding: 6px 4px; border-top: 1px solid #eee; cursor: pointer; line-height: 1.4; }
+        .search-results div:hover { background: #e0f2f1; }
+        .search-results .msg { color: #888; cursor: default; }
+        .search-pin { width: 18px; height: 18px; border-radius: 50% 50% 50% 0; background: #000; transform: rotate(-45deg); border: 3px solid #fff; box-shadow: 0 0 4px rgba(0,0,0,0.6); }
+        .coord-box { background: rgba(255,255,255,0.9); padding: 3px 8px; border-radius: 4px; font-size: 12px; color: #333; box-shadow: 0 0 4px rgba(0,0,0,0.2); font-family: Consolas, monospace; }
+        .village-label { background: none; border: none; box-shadow: none; color: #4e5d6c; font-size: 12px; font-weight: bold; white-space: nowrap;
+                         text-shadow: 1px 1px 0 #fff, -1px -1px 0 #fff, 1px -1px 0 #fff, -1px 1px 0 #fff; pointer-events: none; }
+    </style>
+</head>
+<body>
+    <header id="header">
+        <div class="title">新竹縣歷史災害儀表板
+            <div class="credit">資料來源：新竹縣政府消防局　｜　製作：國立中央大學災害防治研究中心</div>
+        </div>
+        <div id="filter-bar">
+            <span>篩選條件：</span>
+            <!-- 年份選項由程式依資料自動產生，新增年份不需修改這裡 -->
+            <select id="sel-year" onchange="applyFilters()"><option value="全部">全部年份</option></select>
+            <!-- 類別選項由下方 CATEGORY_COLORS 自動產生 -->
+            <select id="sel-type" onchange="applyFilters()"><option value="全部">全部類別</option></select>
+        </div>
+    </header>
+
+    <div id="main-container">
+        <aside id="left-sidebar">
+            <div class="sidebar-header">災害事件列表</div>
+            <div id="event-list">資料載入中...</div>
+            <div id="total-panel">
+                <small>符合條件總計</small>
+                <div><span id="count-num">0</span> 筆</div>
+            </div>
+        </aside>
+
+        <div id="map"></div>
+
+        <aside id="right-sidebar">
+            <div class="detail-header">災害事件詳細資訊</div>
+            <div id="detail-content">請點擊地圖點位或清單查看詳情</div>
+        </aside>
+    </div>
+
+    <script src="js/leaflet.js"></script>
+    <script src="data/hc_town.js"></script>
+    <script src="data/hc_village.js"></script>
+    <script src="data/hc_town_labels.js"></script>
+    <script src="data/hc_village_labels.js"></script>
+    <script src="data/hc_disaster_data.js"></script>
+    <script>
+        /* ================= 可調整的設定 ================= */
+
+        // 災害類別與顏色（名稱必須與資料中的「災害類別」完全相同；順序＝圖例與選單順序）
+        var CATEGORY_COLORS = {
+            '風災災害': '#e6211d',
+            '水災災害': '#1f94f4',
+            '坡地災害': '#23db66',
+            '地震災害': '#ffad00',
+            '寒害': '#00bcd4',
+            '火災災害': '#7b1fa2',
+            '毒化災': '#d81b60',
+            '公用氣體與油料管線災害': '#795548',
+            '輸電線路災害': '#283593',
+            '其他': '#9e9e9e'
+        };
+
+        // 點擊後右側顯示的欄位（名稱必須與資料欄位相同）
+        var DETAIL_FIELDS = ['災害區域', '災害類別', '災害事件', '日期(民國)', '災害類型', '災例描述'];
+
+        // 放大到這個層級以上顯示村里名稱；小於這個層級則顯示鄉鎮市名稱（數字越大＝越近）
+        var VILLAGE_LABEL_ZOOM = 13;
+
+        /* ================= 以下為程式本體 ================= */
+
+        var map, pointLayer, villageLabelLayer, activeItem = null;
+
+        function esc(s) {
+            return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; });
+        }
+
+        window.onload = function () {
+            // 1. 地圖與底圖（國土測繪中心電子地圖／正射影像）
+            map = L.map('map', { zoomControl: true, maxZoom: 19, minZoom: 8, preferCanvas: true });  // preferCanvas：大量點位時較流暢
+            var emap = L.tileLayer('https://wmts.nlsc.gov.tw/wmts/EMAP/default/GoogleMapsCompatible/{z}/{y}/{x}',
+                { maxZoom: 19, attribution: '&copy; 內政部國土測繪中心' }).addTo(map);
+            var photo = L.tileLayer('https://wmts.nlsc.gov.tw/wmts/PHOTO2/default/GoogleMapsCompatible/{z}/{y}/{x}',
+                { maxZoom: 19, attribution: '&copy; 內政部國土測繪中心' });
+
+            map.createPane('pane_village'); map.getPane('pane_village').style.zIndex = 401;
+            map.createPane('pane_town');    map.getPane('pane_town').style.zIndex = 402;
+            map.createPane('pane_point');   map.getPane('pane_point').style.zIndex = 403;
+
+            // 2. 村里界（細線）、鄉鎮市界（粗線）
+            var villageLayer = L.geoJson(json_village, {
+                pane: 'pane_village', interactive: false,
+                style: { color: '#78909c', weight: 0.8, opacity: 0.8, fillOpacity: 0, dashArray: '3 3' }
+            }).addTo(map);
+            var townLayer = L.geoJson(json_town, {
+                pane: 'pane_town', interactive: false,
+                style: { color: '#37474f', weight: 2, fillColor: '#000', fillOpacity: 0.03 }
+            }).addTo(map);
+            map.fitBounds(townLayer.getBounds());
+
+            // 3. 村里名稱（放大到 VILLAGE_LABEL_ZOOM 以上才顯示）
+            villageLabelLayer = L.layerGroup(village_labels.map(function (v) {
+                return L.marker([v[0], v[1]], {
+                    interactive: false,
+                    icon: L.divIcon({ className: 'village-label', html: v[2], iconSize: null })
+                });
+            }));
+            var townLabelLayer = L.layerGroup(town_labels.map(function (t) {
+                return L.marker([t[0], t[1]], {
+                    interactive: false,
+                    icon: L.divIcon({ className: 'town-label', html: t[2], iconSize: null })
+                });
+            }));
+            function toggleLabels() {
+                var z = map.getZoom();
+                if (z >= VILLAGE_LABEL_ZOOM && map.hasLayer(villageLayer)) villageLabelLayer.addTo(map); else villageLabelLayer.remove();
+                if (z < VILLAGE_LABEL_ZOOM && map.hasLayer(townLayer)) townLabelLayer.addTo(map); else townLabelLayer.remove();
+            }
+            map.on('zoomend overlayadd overlayremove', toggleLabels);
+            toggleLabels();
+
+            // 4. 災點
+            pointLayer = L.geoJson(null, {
+                pane: 'pane_point',
+                pointToLayer: function (f, latlng) {
+                    return L.circleMarker(latlng, {
+                        radius: 6.5, color: 'white', weight: 1.5, fillOpacity: 1,
+                        fillColor: CATEGORY_COLORS[f.properties['災害類別']] || '#999'
+                    });
+                },
+                onEachFeature: function (f, layer) {
+                    layer.on('click', function () { selectItem(layer, false); });
+                }
+            }).addTo(map);
+
+            // 5. 圖層切換
+            L.control.layers({ '電子地圖': emap, '正射影像': photo },
+                             { '災害點位': pointLayer, '鄉鎮市界': townLayer, '村里界': villageLayer },
+                             { collapsed: true }).addTo(map);
+            L.control.scale({ imperial: false }).addTo(map);
+            addSearchControl();
+
+            // 游標座標（左下角，同時顯示經緯度與 TWD97）
+            var coord = L.control({ position: 'bottomleft' });
+            coord.onAdd = function () { var d = L.DomUtil.create('div', 'coord-box'); d.id = 'coord-box'; d.innerHTML = '移動游標顯示座標'; return d; };
+            coord.addTo(map);
+            var pending = null;
+            map.on('mousemove', function (e) {
+                pending = e.latlng;
+                requestAnimationFrame(function () {   // 每個畫面最多更新一次，避免拖慢
+                    if (!pending) return;
+                    var t = wgs84ToTwd97(pending.lat, pending.lng);
+                    document.getElementById('coord-box').innerHTML =
+                        '經緯度 ' + pending.lat.toFixed(6) + ', ' + pending.lng.toFixed(6) +
+                        '　｜　TWD97 ' + Math.round(t[0]) + ', ' + Math.round(t[1]);
+                    pending = null;
+                });
+            });
+
+            // 6. 圖例
+            var legend = L.control({ position: 'bottomright' });
+            legend.onAdd = function () {
+                var div = L.DomUtil.create('div', 'map-legend');
+                var html = '<strong>圖例</strong><br>';
+                Object.keys(CATEGORY_COLORS).forEach(function (k) {
+                    html += '<div class="legend-item"><div class="legend-color" style="background:' + CATEGORY_COLORS[k] + '"></div>' + k + '</div>';
+                });
+                div.innerHTML = html;
+                return div;
+            };
+            legend.addTo(map);
+
+            // 7. 自動產生年份與類別選單
+            var years = {};
+            json_disaster.features.forEach(function (f) { years[f.properties['災害發生年']] = true; });
+            var selYear = document.getElementById('sel-year');
+            Object.keys(years).map(Number).sort(function (a, b) { return b - a; }).forEach(function (y) {
+                selYear.add(new Option(y + ' 年', String(y)));
+            });
+            var selType = document.getElementById('sel-type');
+            Object.keys(CATEGORY_COLORS).forEach(function (k) { selType.add(new Option(k, k)); });
+
+            applyFilters();
+        };
+
+        // 篩選（清單依日期由新到舊排列）
+        function applyFilters() {
+            var y = document.getElementById('sel-year').value;
+            var t = document.getElementById('sel-type').value;
+            var data = json_disaster.features.filter(function (f) {
+                return (y === '全部' || String(f.properties['災害發生年']) === y) &&
+                       (t === '全部' || f.properties['災害類別'] === t);
+            }).sort(function (a, b) {
+                var da = a.properties['日期(西元)'] || '', db = b.properties['日期(西元)'] || '';
+                return db < da ? -1 : db > da ? 1 : b.properties['編號'] - a.properties['編號'];
+            });
+            pointLayer.clearLayers();
+            pointLayer.addData(data);
+            updateList();
+            document.getElementById('detail-content').innerHTML = '請點擊地圖點位或清單查看詳情';
+        }
+
+        // 左側清單與總數
+        function updateList() {
+            var html = '', count = 0;
+            pointLayer.eachLayer(function (l) {
+                count++;
+                var p = l.feature.properties;
+                html += '<div class="event-item" id="item-' + l._leaflet_id + '" onclick="zoomToLayer(' + l._leaflet_id + ')">' +
+                        '<div class="event-type"><span class="dot" style="background:' + (CATEGORY_COLORS[p['災害類別']] || '#999') + '"></span>' +
+                        esc(p['災害類別']) + ' - ' + esc(p['災害事件'] || '無資料') + '</div>' +
+                        '<small>' + esc(p['災害區域'] || '未知區域') + ' ｜ 民國 ' + p['災害發生年'] + ' 年</small></div>';
+            });
+            document.getElementById('event-list').innerHTML = html || '<div style="padding:20px; color:#999;">無符合條件的資料</div>';
+            document.getElementById('count-num').innerText = count;
+        }
+
+        // 點清單 → 地圖放大到該點
+        window.zoomToLayer = function (id) { selectItem(pointLayer.getLayer(id), true); };
+
+        var activeLayer = null;
+        function selectItem(layer, fromList) {
+            if (fromList) map.setView(layer.getLatLng(), 16);
+            // 被選到的點加粗黑框放大，方便辨識
+            if (activeLayer && pointLayer.hasLayer(activeLayer)) activeLayer.setStyle({ radius: 6.5, color: 'white', weight: 1.5 });
+            layer.setStyle({ radius: 10, color: '#000', weight: 3 });
+            layer.bringToFront();
+            activeLayer = layer;
+            showDetail(layer.feature.properties);
+            if (activeItem) activeItem.classList.remove('active');
+            activeItem = document.getElementById('item-' + layer._leaflet_id);
+            if (activeItem) {
+                activeItem.classList.add('active');
+                if (!fromList) activeItem.scrollIntoView({ block: 'center' });
+            }
+        }
+
+        /* ========== 搜尋：地址／地標（OpenStreetMap）與座標 ========== */
+        var searchMarker = null;
+
+        function addSearchControl() {
+            var ctl = L.control({ position: 'topleft' });
+            ctl.onAdd = function () {
+                var div = L.DomUtil.create('div', 'search-box');
+                div.innerHTML = '<div class="row"><input id="search-input" type="search" autocomplete="off" placeholder="輸入地址、地標或座標">' +
+                                '<button id="search-btn">搜尋</button></div>' +
+                                '<div class="hint">座標可輸入經緯度（24.8, 121.0）或 TWD97（250000, 2740000）</div>' +
+                                '<div class="search-results" id="search-results"></div>';
+                L.DomEvent.disableClickPropagation(div);
+                L.DomEvent.disableScrollPropagation(div);
+                return div;
+            };
+            ctl.addTo(map);
+            document.getElementById('search-btn').onclick = doSearch;
+            document.getElementById('search-input').addEventListener('keydown', function (e) { if (e.key === 'Enter') doSearch(); });
+        }
+
+        function goTo(lat, lng, label) {
+            if (searchMarker) map.removeLayer(searchMarker);
+            searchMarker = L.marker([lat, lng], {
+                icon: L.divIcon({ className: '', html: '<div class="search-pin"></div>', iconSize: [24, 24], iconAnchor: [9, 24] })
+            }).addTo(map).bindPopup(esc(label)).openPopup();
+            map.setView([lat, lng], 17);
+        }
+
+        // 判斷輸入是不是座標；是的話回傳 [緯度, 經度]，不是回傳 null
+        function parseCoord(q) {
+            var n = q.match(/-?\d+(?:\.\d+)?/g);
+            if (!n || n.length !== 2 || q.replace(/[-\d.,，\s()（）]/g, '') !== '') return null;
+            var a = parseFloat(n[0]), b = parseFloat(n[1]);
+            var isLat = function (v) { return v > 21 && v < 26.5; }, isLng = function (v) { return v > 118 && v < 123; };
+            if (isLat(a) && isLng(b)) return [a, b];
+            if (isLng(a) && isLat(b)) return [b, a];
+            if (a > 100000 && a < 400000 && b > 2400000 && b < 2800000) return twd97ToWgs84(a, b);
+            if (b > 100000 && b < 400000 && a > 2400000 && a < 2800000) return twd97ToWgs84(b, a);
+            return null;
+        }
+
+        // TWD97 TM2（中央經線 121 度）轉經緯度
+        function twd97ToWgs84(x, y) {
+            var a = 6378137.0, f = 1 / 298.257222101, k0 = 0.9999, lon0 = 121 * Math.PI / 180;
+            var e2 = f * (2 - f), ep2 = e2 / (1 - e2), e1 = (1 - Math.sqrt(1 - e2)) / (1 + Math.sqrt(1 - e2));
+            var mu = (y / k0) / (a * (1 - e2 / 4 - 3 * e2 * e2 / 64 - 5 * e2 * e2 * e2 / 256));
+            var p = mu + (3 * e1 / 2 - 27 * Math.pow(e1, 3) / 32) * Math.sin(2 * mu) + (21 * e1 * e1 / 16 - 55 * Math.pow(e1, 4) / 32) * Math.sin(4 * mu)
+                  + (151 * Math.pow(e1, 3) / 96) * Math.sin(6 * mu) + (1097 * Math.pow(e1, 4) / 512) * Math.sin(8 * mu);
+            var s = Math.sin(p), c = Math.cos(p), t = Math.tan(p);
+            var C = ep2 * c * c, T = t * t, N = a / Math.sqrt(1 - e2 * s * s), R = a * (1 - e2) / Math.pow(1 - e2 * s * s, 1.5), D = (x - 250000) / (N * k0);
+            var lat = p - (N * t / R) * (D * D / 2 - (5 + 3 * T + 10 * C - 4 * C * C - 9 * ep2) * Math.pow(D, 4) / 24
+                      + (61 + 90 * T + 298 * C + 45 * T * T - 252 * ep2 - 3 * C * C) * Math.pow(D, 6) / 720);
+            var lng = lon0 + (D - (1 + 2 * T + C) * Math.pow(D, 3) / 6 + (5 - 2 * C + 28 * T - 3 * C * C + 8 * ep2 + 24 * T * T) * Math.pow(D, 5) / 120) / c;
+            return [lat * 180 / Math.PI, lng * 180 / Math.PI];
+        }
+
+        // 經緯度轉 TWD97 TM2
+        function wgs84ToTwd97(lat, lng) {
+            var a = 6378137.0, f = 1 / 298.257222101, k0 = 0.9999, lon0 = 121 * Math.PI / 180;
+            var e2 = f * (2 - f), ep2 = e2 / (1 - e2), p = lat * Math.PI / 180, l = lng * Math.PI / 180;
+            var s = Math.sin(p), c = Math.cos(p), t = Math.tan(p);
+            var N = a / Math.sqrt(1 - e2 * s * s), T = t * t, C = ep2 * c * c, A = (l - lon0) * c;
+            var M = a * ((1 - e2 / 4 - 3 * e2 * e2 / 64 - 5 * Math.pow(e2, 3) / 256) * p - (3 * e2 / 8 + 3 * e2 * e2 / 32 + 45 * Math.pow(e2, 3) / 1024) * Math.sin(2 * p)
+                    + (15 * e2 * e2 / 256 + 45 * Math.pow(e2, 3) / 1024) * Math.sin(4 * p) - (35 * Math.pow(e2, 3) / 3072) * Math.sin(6 * p));
+            var x = 250000 + k0 * N * (A + (1 - T + C) * Math.pow(A, 3) / 6 + (5 - 18 * T + T * T + 72 * C - 58 * ep2) * Math.pow(A, 5) / 120);
+            var y = k0 * (M + N * t * (A * A / 2 + (5 - T + 9 * C + 4 * C * C) * Math.pow(A, 4) / 24 + (61 - 58 * T + T * T + 600 * C - 330 * ep2) * Math.pow(A, 6) / 720));
+            return [x, y];
+        }
+
+        function doSearch() {
+            var q = document.getElementById('search-input').value.trim();
+            var box = document.getElementById('search-results');
+            if (!q) return;
+            var c = parseCoord(q);
+            if (c) { box.innerHTML = ''; goTo(c[0], c[1], '座標：' + c[0].toFixed(6) + ', ' + c[1].toFixed(6)); return; }
+
+            // 地址／地標：OpenStreetMap Nominatim（只在按下搜尋時查詢，不影響網頁載入）
+            var btn = document.getElementById('search-btn');
+            btn.disabled = true;
+            box.innerHTML = '<div class="msg">搜尋中…</div>';
+            var url = 'https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&countrycodes=tw&accept-language=zh-TW'
+                    + '&viewbox=120.85,24.98,121.45,24.45&q=' + encodeURIComponent(q);
+            fetch(url).then(function (r) { return r.json(); }).then(function (list) {
+                if (!list.length) { box.innerHTML = '<div class="msg">查無結果，可試試只輸入路名或地標名稱</div>'; return; }
+                box.innerHTML = '';
+                list.forEach(function (it) {
+                    var d = document.createElement('div');
+                    d.textContent = it.display_name;
+                    d.onclick = function () { goTo(parseFloat(it.lat), parseFloat(it.lon), it.display_name); box.innerHTML = ''; };
+                    box.appendChild(d);
+                });
+            }).catch(function () {
+                box.innerHTML = '<div class="msg">搜尋服務暫時無法使用，請稍後再試</div>';
+            }).then(function () { setTimeout(function () { btn.disabled = false; }, 1000); });
+        }
+
+        // 右側詳細資訊
+        function showDetail(p) {
+            var html = '<table>';
+            DETAIL_FIELDS.forEach(function (k) {
+                var v = (p[k] === null || p[k] === undefined || p[k] === '') ? '無資料' : esc(p[k]).replace(/\n/g, '<br>');
+                html += '<tr><td class="k">' + k + '</td><td class="v">' + v + '</td></tr>';
+            });
+            document.getElementById('detail-content').innerHTML = html + '</table>';
+        }
+    </script>
+</body>
+</html>
