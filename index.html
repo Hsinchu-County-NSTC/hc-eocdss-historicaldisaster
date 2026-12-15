@@ -13,8 +13,15 @@
         #header { height: 60px; background: #004d40; color: white; display: flex; align-items: center; padding: 0 20px; z-index: 1000; justify-content: space-between; }
         #header .title { font-size: 1.2em; font-weight: bold; letter-spacing: 1px; line-height: 1.3; }
         #header .credit { font-size: 11px; font-weight: normal; letter-spacing: 0; color: #b2dfdb; }
-        #filter-bar { display: flex; gap: 12px; align-items: center; }
-        #filter-bar select { padding: 5px 10px; border-radius: 4px; border: none; font-size: 0.9em; }
+        #filter-bar { display: flex; gap: 8px; align-items: center; }
+        #filter-bar select { padding: 5px 8px; border-radius: 4px; border: none; font-size: 0.9em; max-width: 210px; }
+        #filter-bar > span, #header .credit { white-space: nowrap; }
+        #btn-clear { padding: 5px 12px; border-radius: 4px; border: 1px solid #b2dfdb; background: transparent; color: white; font-size: 0.9em; cursor: pointer; white-space: nowrap; }
+        #btn-clear:hover { background: #00796b; }
+        @media (max-width: 1300px) {   /* 視窗較窄時（例如嵌入災情網）：隱藏「篩選條件」字樣、縮小選單 */
+            #filter-bar > span { display: none; }
+            #filter-bar select { max-width: 165px; }
+        }
 
         #main-container { display: flex; flex: 1; overflow: hidden; }
 
@@ -74,10 +81,12 @@
         </div>
         <div id="filter-bar">
             <span>篩選條件：</span>
-            <!-- 年份選項由程式依資料自動產生，新增年份不需修改這裡 -->
-            <select id="sel-year" onchange="applyFilters()"><option value="全部">全部年份</option></select>
-            <!-- 類別選項由下方 CATEGORY_COLORS 自動產生 -->
-            <select id="sel-type" onchange="applyFilters()"><option value="全部">全部類別</option></select>
+            <!-- 所有選項都由程式依資料自動產生，新增資料不需修改這裡 -->
+            <select id="sel-year" onchange="applyFilters(this.id)" title="年份"></select>
+            <select id="sel-event" onchange="applyFilters(this.id)" title="災害事件（依年份連動）"></select>
+            <select id="sel-type" onchange="applyFilters(this.id)" title="災害類別"></select>
+            <select id="sel-kind" onchange="applyFilters(this.id)" title="災害類型（依類別連動）"></select>
+            <button id="btn-clear" onclick="clearFilters()" title="清除所有篩選條件">清除</button>
         </div>
     </header>
 
@@ -234,26 +243,106 @@
             };
             legend.addTo(map);
 
-            // 7. 自動產生年份與類別選單
-            var years = {};
-            json_disaster.features.forEach(function (f) { years[f.properties['災害發生年']] = true; });
-            var selYear = document.getElementById('sel-year');
-            Object.keys(years).map(Number).sort(function (a, b) { return b - a; }).forEach(function (y) {
-                selYear.add(new Option(y + ' 年', String(y)));
-            });
-            var selType = document.getElementById('sel-type');
-            Object.keys(CATEGORY_COLORS).forEach(function (k) { selType.add(new Option(k, k)); });
-
+            // 7. 篩選選單全部由 refreshOptions() 依資料產生
+            ['sel-year', 'sel-event', 'sel-type', 'sel-kind'].forEach(function (id) { document.getElementById(id).add(new Option('', '全部')); });
             applyFilters();
         };
 
+        /* ========== 篩選 ==========
+           每個選單後面的數字＝「其他三個選單目前的條件」下，選這一項會有幾筆。
+           年份、災害類別永遠列出所有選項（0 筆也顯示，方便直接切換）；
+           災害事件、災害類型只列出有資料的選項。
+           某個選單改變後，其他選單若因此變成 0 筆會自動回到「全部」。 */
+        var ALWAYS_SHOW_ALL = { 'sel-year': true, 'sel-type': true };
+        var ALL_KEYS = {};
+        var FACETS = {
+            'sel-year':  { all: '全部年份', key: function (p) { return String(p['災害發生年']); } },
+            'sel-event': { all: '全部事件', key: function (p) { return p['災害發生年'] + '|' + p['災害事件']; } },
+            'sel-type':  { all: '全部類別', key: function (p) { return p['災害類別']; } },
+            'sel-kind':  { all: '全部類型', key: function (p) { return p['災害類型']; } }
+        };
+        var FACET_IDS = Object.keys(FACETS);
+
+        function currentValues() {
+            var v = {};
+            FACET_IDS.forEach(function (id) { v[id] = document.getElementById(id).value || '全部'; });
+            return v;
+        }
+
+        // 算出某個選單在「其他選單條件」下每個選項的筆數
+        function countFacet(id, v) {
+            var c = {}, total = 0, info = {};
+            json_disaster.features.forEach(function (f) {
+                var p = f.properties;
+                for (var i = 0; i < FACET_IDS.length; i++) {
+                    var o = FACET_IDS[i];
+                    if (o !== id && v[o] !== '全部' && FACETS[o].key(p) !== v[o]) return;
+                }
+                var k = FACETS[id].key(p);
+                c[k] = (c[k] || 0) + 1; total++;
+                if (id === 'sel-event') {   // 事件排序用：最近日期
+                    var d = p['日期(西元)'] || '';
+                    if (!info[k]) info[k] = { d: '', y: p['災害發生年'], name: p['災害事件'] };
+                    if (d > info[k].d) info[k].d = d;
+                }
+            });
+            return { c: c, total: total, info: info };
+        }
+
+        function refreshOptions(changedId) {
+            if (!ALL_KEYS['sel-year']) {   // 年份、類別的完整選項（只算一次）
+                ['sel-year', 'sel-type'].forEach(function (id) {
+                    var set = {};
+                    json_disaster.features.forEach(function (f) { set[FACETS[id].key(f.properties)] = true; });
+                    ALL_KEYS[id] = Object.keys(set);
+                });
+            }
+            var v = currentValues();
+            // 其他選單若因這次變更而沒有資料，回到「全部」
+            for (var round = 0; round < 3; round++) {
+                var changed = false;
+                FACET_IDS.forEach(function (id) {
+                    if (id === changedId || v[id] === '全部') return;
+                    if (!countFacet(id, v).c[v[id]]) { v[id] = '全部'; changed = true; }
+                });
+                if (!changed) break;
+            }
+            FACET_IDS.forEach(function (id) {
+                var r = countFacet(id, v), keys = ALWAYS_SHOW_ALL[id] ? ALL_KEYS[id].slice() : Object.keys(r.c);
+                if (id === 'sel-year') keys.sort(function (a, b) { return b - a; });
+                else if (id === 'sel-type') { var order = Object.keys(CATEGORY_COLORS); keys.sort(function (a, b) { return order.indexOf(a) - order.indexOf(b); }); }
+                else if (id === 'sel-kind') keys.sort(function (a, b) { return (a === '其他') - (b === '其他') || r.c[b] - r.c[a]; });
+                else keys.sort(function (a, b) {
+                    var A = r.info[a], B = r.info[b];
+                    return (A.name === '未填事件') - (B.name === '未填事件') || (A.d < B.d ? 1 : A.d > B.d ? -1 : 0);
+                });
+                var sel = document.getElementById(id);
+                sel.innerHTML = '';
+                sel.add(new Option(FACETS[id].all + '（' + r.total + '）', '全部'));
+                keys.forEach(function (k) {
+                    var label = id === 'sel-year' ? k + ' 年'
+                              : id === 'sel-event' ? (v['sel-year'] === '全部' ? r.info[k].y + '年 ' : '') + r.info[k].name
+                              : k;
+                    sel.add(new Option(label + '（' + (r.c[k] || 0) + '）', k));
+                });
+                // 年份、類別：選項永遠存在，直接保留；事件、類型：該選項沒資料就回到「全部」
+                sel.value = (ALWAYS_SHOW_ALL[id] || r.c[v[id]]) ? v[id] : '全部';
+            });
+        }
+
+        // 一鍵清除所有篩選
+        function clearFilters() {
+            FACET_IDS.forEach(function (id) { document.getElementById(id).value = '全部'; });
+            applyFilters();
+        }
+
         // 篩選（清單依日期由新到舊排列）
-        function applyFilters() {
-            var y = document.getElementById('sel-year').value;
-            var t = document.getElementById('sel-type').value;
+        function applyFilters(changedId) {
+            refreshOptions(changedId);
+            var v = currentValues();
             var data = json_disaster.features.filter(function (f) {
-                return (y === '全部' || String(f.properties['災害發生年']) === y) &&
-                       (t === '全部' || f.properties['災害類別'] === t);
+                var p = f.properties;
+                return FACET_IDS.every(function (id) { return v[id] === '全部' || FACETS[id].key(p) === v[id]; });
             }).sort(function (a, b) {
                 var da = a.properties['日期(西元)'] || '', db = b.properties['日期(西元)'] || '';
                 return db < da ? -1 : db > da ? 1 : b.properties['編號'] - a.properties['編號'];
